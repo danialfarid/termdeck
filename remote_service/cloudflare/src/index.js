@@ -29,7 +29,10 @@ function relayConfig(env) {
     publicOrigin: new URL(publicUrl).origin,
     cookieSecure: publicUrl.startsWith("https://"),
     sessionMaxAge: number("TERMDECK_REMOTE_SESSION_MAX_AGE", 43200),
-    connectorMaxAge: number("TERMDECK_REMOTE_CONNECTOR_MAX_AGE", 2592000),
+    // A computer's token is good until its person signs out or signs in again: the account keeps one token
+    // digest, and either replaces or deletes it. Thirty days used to end it as well, and remote access then
+    // died silently on a computer nobody was sitting at, which is the one the phone is for.
+    connectorMaxAge: number("TERMDECK_REMOTE_CONNECTOR_MAX_AGE", 10 * 365 * 86400),
     pairingMaxAge: number("TERMDECK_REMOTE_PAIRING_MAX_AGE", 600),
     requestTimeoutMs: number("TERMDECK_REMOTE_REQUEST_TIMEOUT", 60) * 1000,
     maxBodyBytes: number("TERMDECK_REMOTE_MAX_BODY_BYTES", 25165824),

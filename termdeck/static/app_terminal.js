@@ -517,7 +517,10 @@ Object.assign(TermdeckApp.prototype, {
       const normalizedInput = this.normalizeMobileTerminalInput(view, this.withTerminalKeyModifiers(this.terminalKeys, data));
       if (normalizedInput) this.sendTrackedInput(view, normalizedInput);
     });
+    term.onWriteParsed(() => this.terminalFindBufferDidChange(view));
+    term.buffer.onBufferChange(() => this.terminalFindBufferDidChange(view));
     term.onResize(({ cols, rows }) => {
+      this.terminalFindBufferDidChange(view);
       if (!view.suppressResizeToServer) this.sendResize(view, cols, rows);
     });
     term.onScroll(() => {

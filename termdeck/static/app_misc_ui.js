@@ -53,6 +53,66 @@ Object.assign(TermdeckApp.prototype, {
   },
 
 
+  // Remote access fails on the computer, not the phone: when the relay stops accepting this computer, the
+  // phone just waits on "waking your computer". Settings showed the error, but nobody opens Settings to
+  // find out, so the deck says so on its own and offers the sign-in right there.
+  async checkRemoteSignIn() {
+    const notice = this.$("remote-signin-notice");
+    if (!notice || this.vscodeMode || this.readOnlyMode) return;
+    clearTimeout(this.remoteSignInTimer);
+    let remote;
+    try {
+      const response = await fetch("/api/remote/status", { cache: "no-store" });
+      if (!response.ok) return;
+      remote = await response.json();
+    } catch (_error) {
+      return;
+    }
+    const pairing = remote.state === "pairing";
+    const signedOut = remote.state === "error" && !!remote.email;
+    notice.classList.toggle("hidden", this.remoteSignInDismissed || !(signedOut || (pairing && this.remoteSignInStarted)));
+    this.$("remote-signin-notice-text").textContent = pairing
+      ? "Finish the Google sign-in in the tab that opened."
+      : "TermDeck Remote is signed out, so your phone cannot reach this computer.";
+    this.$("remote-signin-notice-action").classList.toggle("hidden", pairing);
+    if (!pairing) this.remoteSignInStarted = false;
+    this.$("remote-signin-notice-action").onclick = () => void this.startRemoteSignIn();
+    this.$("remote-signin-notice-close").onclick = () => {
+      this.remoteSignInDismissed = true;
+      notice.classList.add("hidden");
+    };
+    if (pairing) this.remoteSignInTimer = setTimeout(() => void this.checkRemoteSignIn(), 2000);
+  },
+
+
+  async startRemoteSignIn() {
+    this.remoteSignInStarted = true;
+    try {
+      await this.startRemotePairing();
+    } catch (error) {
+      this.remoteSignInStarted = false;
+      void uiAlert(error instanceof Error ? error.message : String(error));
+    }
+    await this.checkRemoteSignIn();
+  },
+
+
+  // The window opens before the request, inside the click, or the browser blocks it as a popup.
+  async startRemotePairing() {
+    const loginWindow = window.open("about:blank", "termdeck-remote-login");
+    try {
+      const response = await fetch("/api/remote/pair", { method: "POST" });
+      const payload = await response.json();
+      if (!response.ok) throw new Error(payload.detail || `remote pairing failed (${response.status})`);
+      if (payload.login_url && loginWindow) loginWindow.location.replace(payload.login_url);
+      else if (payload.login_url) window.open(payload.login_url, "_blank", "noopener");
+    } catch (error) {
+      if (loginWindow) loginWindow.close();
+      throw error;
+    }
+  },
+
+
   async installAvailableUpdate() {
     if (this.updateInstallPending || this.readOnlyMode) return;
     this.updateInstallPending = true;
@@ -2369,6 +2429,30 @@ Object.assign(TermdeckApp.prototype, {
     }
     if (this.activeFileKey !== null) this.activateFile(this.activeFileKey, null);
     this.runSearch(null, true);
+  },
+
+
+  // Esc and the clear button: back to the whole tree with the open file selected in it, which is
+  // where a search for a name usually ends up wanting to be. A search still running is dropped, or its
+  // results would come back over the tree.
+  clearFileNameSearch() {
+    const input = this.$("search-name");
+    const searchedRoot = this.nameSearchTree?.root;
+    clearTimeout(this.nameDebounce);
+    this.nameSearchGeneration += 1;
+    input.value = "";
+    this.$("name-results").textContent = "";
+    this.clearFileSearchSelection("name");
+    this.nameSearchTree = null;
+    this.treeSearchFilter = null;
+    this.setExplorerMode("tree");
+    input.focus();
+    // The tree shows the folder the search ran in. A file left open from some other project stays
+    // unrevealed: revealing it would switch the tree away from what was being searched.
+    const active = this.activeFileKey !== null ? this.openFiles.get(this.activeFileKey) : null;
+    if (active && (active.root === this.treeRoot || active.root === searchedRoot)) {
+      void this.revealActiveFile({ switchToProject: false });
+    }
   },
 
 

@@ -9,7 +9,7 @@
 <link rel="apple-touch-icon" href="/static/termdeck-192.png">
 <link rel="stylesheet" href="/static/vendor/xterm.css">
 <link rel="stylesheet" href="/static/vendor/codicons/codicon.css">
-<link rel="stylesheet" href="/static/style.css?v=20261017-send-esc">
+<link rel="stylesheet" href="/static/style.css?v=20261128-debug-values">
 <link rel="stylesheet" href="/filebrowser/static/file_browser_shared.css">
 <script>
 // An installed app always launches at the manifest's start_url, which is the all-projects page, so
@@ -38,6 +38,12 @@
 </script>
 </head>
 <body>
+<div id="remote-signin-notice" class="hidden" role="alert">
+  <span class="codicon codicon-warning"></span>
+  <span id="remote-signin-notice-text">TermDeck Remote is signed out, so your phone cannot reach this computer.</span>
+  <button id="remote-signin-notice-action" type="button"><span class="codicon codicon-sign-in"></span> Sign in again</button>
+  <button id="remote-signin-notice-close" type="button" title="Hide until the page reloads" aria-label="Hide remote sign-in notice"><span class="codicon codicon-close"></span></button>
+</div>
 <div id="update-notice" class="hidden" role="status">
   <span class="codicon codicon-cloud-download"></span>
   <a id="update-notice-link" target="_blank" rel="noopener"></a>
@@ -122,7 +128,10 @@
     </div>
     <div id="files-explorer-panel">
       <div id="name-search-bar">
-        <input id="search-name" placeholder="find file by name (fuzzy)" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false">
+        <span id="search-name-field">
+          <input id="search-name" placeholder="find file by name (fuzzy)" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false">
+          <button id="search-name-clear" type="button" title="Clear search (Esc)" aria-label="Clear file name search"><span class="codicon codicon-close"></span></button>
+        </span>
         <input id="search-glob" type="hidden">
         <button id="file-type-filter-button" title="Exclude file types" aria-label="Exclude file types" aria-expanded="false"><span class="codicon codicon-symbol-enum"></span></button>
         <button id="name-case-toggle" title="Match filename case">Aa</button>
@@ -272,6 +281,7 @@
 <div id="main">
   <div id="file-tabs-bar" class="hidden">
     <div id="file-tabs" role="tablist" aria-label="Open files"></div>
+    <button id="python-debug-start" hidden title="Debug Python script or module (Alt+1); toggle breakpoint (Alt+2)" aria-label="Debug Python"><span class="codicon codicon-debug-alt"></span></button>
     <div id="file-tabs-actions">
       <button id="file-tabs-more" title="File tab settings" aria-label="File tab settings"><span class="codicon codicon-chevron-down"></span></button>
       <button id="file-tabs-notebook" title="Quick notebook" aria-label="Quick notebook"><span class="note-taking-icon" aria-hidden="true"><svg viewBox="0 0 24 24" focusable="false"><path fill="currentColor" d="M10 15q-.425 0-.712-.288T9 14v-2.425q0-.4.15-.763t.425-.637l8.6-8.6q.3-.3.675-.45t.75-.15q.4 0 .763.15t.662.45L22.425 3q.275.3.425.663T23 4.4t-.137.738t-.438.662l-8.6 8.6q-.275.275-.637.438t-.763.162zm9.6-9.2l1.425-1.4l-1.4-1.4L18.2 4.4zM5 21q-.825 0-1.412-.587T3 19V5q0-.825.588-1.412T5 3h6.5q.35 0 .575.175t.35.45t.087.55t-.287.525l-4.65 4.65q-.275.275-.425.638T7 10.75V15q0 .825.588 1.412T9 17h4.225q.4 0 .763-.15t.637-.425L19.3 11.75q.25-.25.525-.288t.55.088t.45.35t.175.575V19q0 .825-.587 1.413T19 21z"/></svg></span></button>
@@ -279,6 +289,37 @@
     </div>
   </div>
   <div id="editor-area" class="hidden">
+    <section id="python-debug-panel" hidden aria-label="Python debugger">
+      <div id="python-debug-bar" role="group" aria-label="Debug controls">
+        <button data-action="continue" title="Continue · Alt+1" aria-label="Continue"><span class="codicon codicon-debug-continue"></span></button>
+        <button data-action="pause" title="Pause · Alt+6" aria-label="Pause"><span class="codicon codicon-debug-pause"></span></button>
+        <button data-action="next" title="Step over · Alt+3" aria-label="Step over"><span class="codicon codicon-debug-step-over"></span></button>
+        <button data-action="stepIn" title="Step into · Alt+4" aria-label="Step into"><span class="codicon codicon-debug-step-into"></span></button>
+        <button data-action="stepOut" title="Step out · Alt+5" aria-label="Step out"><span class="codicon codicon-debug-step-out"></span></button>
+        <button data-action="restart" hidden title="Restart debug run" aria-label="Restart debug run"><span class="codicon codicon-debug-restart"></span></button>
+        <button data-action="stop" title="Stop · Alt+7" aria-label="Stop"><span class="codicon codicon-debug-stop"></span></button>
+        <button id="python-debug-toggle-details" title="Debug details" aria-label="Debug details" aria-expanded="false" aria-controls="python-debug-details"><span class="codicon codicon-inspect"></span></button>
+        <button id="python-debug-dock" title="Dock debugger over the sidebar" aria-label="Dock debugger over the sidebar" aria-pressed="false"><span class="codicon codicon-layout-sidebar-left"></span></button>
+        <button id="python-debug-warning" hidden title="Show debugger warning" aria-label="Show debugger warning" aria-expanded="false" aria-controls="python-debug-error"><span class="codicon codicon-warning"></span></button>
+        <button id="python-debug-location" hidden><span class="codicon codicon-debug-stackframe" aria-hidden="true"></span><span></span></button>
+      </div>
+      <div id="python-debug-details" hidden>
+        <div class="td-debug-tablist" role="tablist" aria-label="Debugger information">
+          <button id="python-debug-tab-variables" role="tab" aria-selected="true" aria-controls="python-debug-inspector">Variables</button>
+          <button id="python-debug-tab-stack" role="tab" aria-selected="false" aria-controls="python-debug-stack" tabindex="-1">Threads &amp; Stack</button>
+          <button id="python-debug-tab-output" role="tab" aria-selected="false" aria-controls="python-debug-console" tabindex="-1">Output</button>
+        </div>
+        <div id="python-debug-status" role="status"></div>
+        <div id="python-debug-inspector" role="tabpanel" aria-labelledby="python-debug-tab-variables" tabindex="0"></div>
+        <div id="python-debug-stack" role="tabpanel" aria-labelledby="python-debug-tab-stack" tabindex="0" hidden></div>
+        <div id="python-debug-console" role="tabpanel" aria-labelledby="python-debug-tab-output" tabindex="0" hidden><pre></pre></div>
+        <div class="td-debug-resize" aria-hidden="true">
+          <span data-edge="n"></span><span data-edge="ne"></span><span data-edge="e"></span><span data-edge="se"></span>
+          <span data-edge="s"></span><span data-edge="sw"></span><span data-edge="w"></span><span data-edge="nw"></span>
+        </div>
+      </div>
+      <div id="python-debug-error" hidden role="status"></div>
+    </section>
     <div id="file-editor-workspace">
       <div id="monaco-host"></div>
       <div id="markdown-file-view" class="markdown hidden" tabindex="0" aria-label="Rendered Markdown"></div>
@@ -693,13 +734,16 @@
 <!-- One class, split across files: app.js declares TermdeckApp (constants, constructor, core);
      the app_*.js files attach method groups to its prototype; app_boot.js instantiates. Order matters. -->
 <script src="/static/app.js?v=20261017-send-esc"></script>
-<script src="/static/app_search_git.js?v=20261019-stack-settles"></script>
+<script src="/static/app_search_git.js?v=20261202-terminal-find"></script>
 <script src="/static/app_root_file_history.js"></script>
 <script src="/static/app_markdown_files.js?v=20261017-send-esc"></script>
-<script src="/static/app_terminal.js?v=20261012-keyboard-diagnostics"></script>
+<script src="/static/app_terminal.js?v=20261202-terminal-find"></script>
 <script src="/static/app_terminal_debug.js"></script>
-<script src="/static/app_settings_ui.js?v=20261017-mcp-setting"></script>
+<script src="/static/app_settings_ui.js?v=20261128-find-close"></script>
 <script src="/static/app_misc_ui.js?v=20260917-info-copy"></script>
+<script src="/static/python_debug_inspector.js?v=20261128-debug-values"></script>
+<script src="/static/python_debug_panel.js?v=20261128-debug-values"></script>
+<script src="/static/python_debug_ui.js?v=20261128-debug-location"></script>
 <script src="/static/app_boot.js"></script>
 </body>
 </html>

@@ -389,6 +389,9 @@ class TermdeckConfig:
     API_FILE_REPLACE_ROUTE = "/api/files/replace"
     REPLACE_MAX_FILES = 200
     FIND_MAX_RESULTS = 200
+    # How long a filename search reuses the project's file list: long enough to cover typing a name,
+    # short enough that a file created a moment ago shows up on the next search.
+    FIND_CANDIDATES_TTL_SECONDS = 15.0
     API_FILE_RENAME_ROUTE = "/api/files/rename"
     API_FILE_MOVE_ROUTE = "/api/files/move"
     API_FILE_DELETE_ROUTE = "/api/files/delete"

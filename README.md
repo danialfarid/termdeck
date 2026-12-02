@@ -298,6 +298,30 @@ More in [docs/troubleshooting.md](docs/troubleshooting.md).
 
 **Files and editor**
 
+- Debug a saved Python file from its bug icon or **Alt+1** (Option on Mac). Install `debugpy` in the Python environment
+  you intend to run. The launcher prefers the workspace's `.venv/bin/python`; you can also enter
+  an explicit interpreter, script and arguments, or `python -m package.module`. No shell is involved.
+  Click the line number to toggle a breakpoint (**Alt+2**), or right-click a line or its number for breakpoint
+  actions, including conditions. Breakpoints and their conditions are remembered in the current browser.
+  Open **Debug details** for Variables, Threads & Stack, and Output. Drag the floating panel's edges
+  to resize it, or use the dock button to cover the sidebar without shrinking the editor. On pause,
+  TermDeck jumps to the workspace source line; click the file and line in the toolbar to return to it.
+  Hover a variable name in the selected frame's source file to see its value.
+  **Alt+1** continues; **Alt+3/4/5** step over, in, and out respectively. **Alt+6** pauses and **Alt+7**
+  stops or detaches. Refreshing the page reconnects to the same run while the TermDeck server is up.
+  The debug picker lists up to 12 recent launch configurations saved in the current browser; select
+  one to relaunch it.
+  Evaluation and watch expressions execute in the selected frame; use trusted code only.
+
+  **Debug another machine:** Choose **Launch on SSH host** to start a new Python command, or
+  **Attach to debugpy on SSH host** for a command you start there yourself. The host needs
+  Python and `debugpy`, not TermDeck. Use a trusted SSH alias that works without password prompts
+  from the account running TermDeck. Enter the absolute path to the matching remote checkout.
+  Files are mapped by relative path, not uploaded; keep both checkouts in sync.
+  For attach, run `.venv/bin/python -m debugpy --listen 127.0.0.1:5678 --wait-for-client script.py`
+  on the host, then select port 5678. TermDeck connects over SSH; don't expose that port on the LAN.
+  **Detach** leaves an attached program running; its output normally stays in the remote terminal.
+
 - VS Code's Monaco editor: highlighting, folding, find and replace, symbols, definitions and usages, Problems.
 - Language servers add rename, code actions, hover documentation, and diagnostics.
 - Markdown renders as a document with working links; images, video, audio, and PDFs open in place.
