@@ -6,6 +6,36 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.36.7] - 2026-12-02
+
+### Added
+
+- Debug Python scripts and modules from the file viewer with conditional line breakpoints,
+  Alt+number shortcuts, thread and frame inspection, watches, expression evaluation, and program output.
+  Launch over SSH or attach to a remote debugpy listener without installing TermDeck on that host.
+  The floating toolbar opens collapsible inspection details and warnings without resizing the editor.
+  Reconnect to a debug run on refresh and relaunch from the recent-run list.
+  Hover a Python variable while paused to preview its value in the selected stack frame.
+  Resize the debugger info, dock it over the sidebar, or switch between Variables, Threads & Stack, and Output.
+  Variable names and values have separate code styling, and long values expand on demand.
+
+### Fixed
+
+- The Python file editor's context menu offers breakpoint actions when right-clicking a line number,
+  the breakpoint gutter, or the source line.
+- Breakpoints tint the existing line number without adding a gutter column and survive browser refreshes.
+- Closing Find in the file editor keeps it closed after refreshing the page.
+- An ended Python debug run no longer blocks the launch picker and can be restarted from its toolbar.
+- Pausing or stepping in the Python debugger centers the workspace source line and puts a jump link in the toolbar.
+- Find in terminal highlights the right cells after Unicode text and drops highlights erased by a terminal redraw.
+- Escape or Clear in filename search returns to the file tree and reveals the current file when it belongs to that tree.
+- TermDeck shows a sign-in notice when the remote relay no longer accepts a paired computer.
+
+### Changed
+
+- Filename search reuses the file list briefly as you type and ranks repeated names once per query.
+- The hosted relay's default connector-token lifetime is longer, so paired computers do not silently sign out after a month.
+
 ## [0.36.6] - 2026-11-16
 
 ### Fixed
@@ -2116,7 +2146,8 @@ First public release.
   nothing compiles; `uv`/`pipx` from the GitHub release everywhere else. Apache 2.0 license; full README,
   installation, configuration, troubleshooting, and architecture documentation.
 
-[Unreleased]: https://github.com/danialfarid/termdeck/compare/v0.36.5...HEAD
+[Unreleased]: https://github.com/danialfarid/termdeck/compare/v0.36.7...HEAD
+[0.36.7]: https://github.com/danialfarid/termdeck/compare/v0.36.6...v0.36.7
 [0.36.5]: https://github.com/danialfarid/termdeck/compare/v0.36.4...v0.36.5
 [0.36.4]: https://github.com/danialfarid/termdeck/compare/v0.36.3...v0.36.4
 [0.36.3]: https://github.com/danialfarid/termdeck/compare/v0.36.2...v0.36.3

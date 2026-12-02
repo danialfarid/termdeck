@@ -26,6 +26,7 @@ from termdeck.access_control import DirectAccessMiddleware, DirectAccessPolicy
 from termdeck.codex_model_catalog import CodexModelCatalog
 from termdeck.config import TermdeckConfig
 from termdeck.file_history_service import FileHistoryService
+from termdeck.python_debugger import PythonDebugBridge
 from termdeck.workspace_file_history import WorkspaceFileHistoryService
 from termdeck.file_service import ProjectFileService
 from filedeck.git_remote_service import GitRemoteService
@@ -777,6 +778,7 @@ class TermdeckServer:
         try:
             yield
         finally:
+            await PythonDebugBridge.close_all()
             await self._cancel_pending_lan_stop()
             await self._required_lan_access_manager().stop()
             await self.remote_access.stop()
@@ -1000,6 +1002,8 @@ class TermdeckServer:
         app.websocket(TermdeckConfig.FILE_TREE_WS_ROUTE)(self._ws_file_tree)
         app.websocket(TermdeckConfig.TRANSCRIPT_WS_ROUTE)(self._ws_transcript)
         app.websocket(TermdeckConfig.LSP_WS_ROUTE)(self._ws_lsp)
+        app.websocket("/ws/python-debug")(PythonDebugBridge.serve)
+        app.websocket("/ws/python-debug/ssh/session")(PythonDebugBridge.serve)
         app.websocket(TermdeckConfig.WS_ROUTE)(self._ws_terminal)
         app.websocket(TermdeckConfig.WS_ROUTE + "/debug")(self._ws_terminal_debug)
         return app

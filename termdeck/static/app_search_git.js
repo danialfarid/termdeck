@@ -28,6 +28,7 @@ Object.assign(TermdeckApp.prototype, {
     const view = this.views.get(this.activeId);
     if (view) {
       view.terminalFindAddon?.clearDecorations();
+      this.clearTerminalBufferFindSelection(view);
       // After the state above is cleared, so the override resolves to null and the normal selection
       // color comes back for ordinary selections.
       this.applyTerminalFindHighlight(view);
@@ -114,31 +115,70 @@ Object.assign(TermdeckApp.prototype, {
 
 
   terminalBufferFindMatches(view, query) {
+    if (!query) return [];
     const matches = [];
-    const needle = query.toLocaleLowerCase();
+    const needle = new RegExp(query.replace(/[|\\{}()[\]^$+*?.]/g, "\\$&"), "giu");
     const buffer = view.term.buffer.active;
+    const cell = buffer.getNullCell();
     for (let row = 0; row < buffer.length; row += 1) {
       const line = buffer.getLine(row);
-      const searchable = (line?.translateToString(true) || "").toLocaleLowerCase();
-      let column = searchable.indexOf(needle);
-      while (column >= 0) {
-        matches.push({ row, column });
-        column = searchable.indexOf(needle, column + Math.max(1, needle.length));
+      const text = line?.translateToString(true);
+      if (!text || text.search(needle) < 0) continue;
+      const starts = [];
+      const ends = [];
+      for (let column = 0; column < line.length && starts.length < text.length; column += 1) {
+        line.getCell(column, cell);
+        const width = cell.getWidth();
+        if (!width) continue;
+        for (let i = Math.max(1, cell.getChars().length); i > 0; i -= 1) {
+          starts.push(column);
+          ends.push(column + width);
+        }
+      }
+      for (const match of text.matchAll(needle)) {
+        const column = starts[match.index];
+        const end = ends[match.index + match[0].length - 1];
+        matches.push({ row, column, length: end - column, text: line.translateToString(false, column, end) });
       }
     }
     return matches;
   },
 
 
-  revealTerminalBufferFindMatch(view, query) {
+  clearTerminalBufferFindSelection(view) {
+    const selected = view.terminalFindSelectedMatch;
+    view.terminalFindSelectedMatch = null;
+    if (!selected) return;
+    const position = view.term.getSelectionPosition();
+    if (position?.start.x === selected.column && position.start.y === selected.row &&
+        position.end.x === selected.column + selected.length && position.end.y === selected.row) {
+      view.term.clearSelection();
+    }
+  },
+
+
+  terminalFindBufferDidChange(view) {
+    if (view.sessionId !== this.terminalFindSessionId || !this.terminalFindQuery) return;
+    view.terminalFindBufferChanged = true;
+    const match = view.terminalFindSelectedMatch;
+    if (match && view.term.buffer.active.getLine(match.row)?.translateToString(false, match.column, match.column + match.length) !== match.text) {
+      this.clearTerminalBufferFindSelection(view);
+      this.$("terminal-find-count").textContent = "results changed";
+    }
+  },
+
+
+  revealTerminalBufferFindMatch(view) {
     const count = this.$("terminal-find-count");
     const match = this.terminalFindFallbackMatches[this.terminalFindFallbackIndex];
     if (!match) {
+      this.clearTerminalBufferFindSelection(view);
       if (count) count.textContent = "no matches";
       return false;
     }
     view.v2Programmatic = true;
-    view.term.select(match.column, match.row, query.length);
+    view.term.select(match.column, match.row, match.length);
+    view.terminalFindSelectedMatch = match;
     this.scrollTallContainerToRow(view, match.row);
     requestAnimationFrame(() => { view.v2Programmatic = false; });
     if (count) count.textContent = `${this.terminalFindFallbackIndex + 1}/${this.terminalFindFallbackMatches.length}`;
@@ -190,7 +230,7 @@ Object.assign(TermdeckApp.prototype, {
       this.terminalFindFallbackIndex = (this.terminalFindFallbackIndex + direction + this.terminalFindFallbackMatches.length) %
         this.terminalFindFallbackMatches.length;
     }
-    return this.revealTerminalBufferFindMatch(view, query);
+    return this.revealTerminalBufferFindMatch(view);
   },
 
 
@@ -203,6 +243,7 @@ Object.assign(TermdeckApp.prototype, {
       this.views.get(this.terminalFindSessionId)?.terminalFindAddon?.clearDecorations();
     }
     view.terminalFindAddon?.clearDecorations();
+    this.clearTerminalBufferFindSelection(view);
     this.terminalFindSessionId = view.sessionId;
     this.terminalFindQuery = query;
     this.terminalFindFallbackMatches = [];
@@ -214,8 +255,9 @@ Object.assign(TermdeckApp.prototype, {
     }
     this.prepareTerminalFindNavigation(view);
     this.terminalFindFallbackMatches = this.terminalBufferFindMatches(view, query);
+    view.terminalFindBufferChanged = false;
     this.terminalFindFallbackIndex = 0;
-    this.revealTerminalBufferFindMatch(view, query);
+    this.revealTerminalBufferFindMatch(view);
   },
 
 
@@ -229,13 +271,23 @@ Object.assign(TermdeckApp.prototype, {
       this.updateTerminalFindMatches();
       if (!this.terminalFindFallbackMatches.length) return;
       if (direction < 0) this.terminalFindFallbackIndex = this.terminalFindFallbackMatches.length - 1;
-      this.revealTerminalBufferFindMatch(view, query);
+      this.revealTerminalBufferFindMatch(view);
       return;
     }
     this.prepareTerminalFindNavigation(view);
-    this.terminalFindFallbackIndex = (this.terminalFindFallbackIndex + direction + this.terminalFindFallbackMatches.length) %
-      this.terminalFindFallbackMatches.length;
-    this.revealTerminalBufferFindMatch(view, query);
+    if (view.terminalFindBufferChanged) {
+      const previous = this.terminalFindFallbackMatches[this.terminalFindFallbackIndex];
+      const matches = this.terminalBufferFindMatches(view, query);
+      const compare = match => match.row - previous.row || match.column - previous.column;
+      const index = direction < 0 ? matches.findLastIndex(match => compare(match) < 0) : matches.findIndex(match => compare(match) > 0);
+      this.terminalFindFallbackMatches = matches;
+      this.terminalFindFallbackIndex = index >= 0 ? index : direction < 0 ? matches.length - 1 : 0;
+      view.terminalFindBufferChanged = false;
+    } else {
+      this.terminalFindFallbackIndex = (this.terminalFindFallbackIndex + direction + this.terminalFindFallbackMatches.length) %
+        this.terminalFindFallbackMatches.length;
+    }
+    this.revealTerminalBufferFindMatch(view);
   },
 
 
@@ -4817,6 +4869,7 @@ Object.assign(TermdeckApp.prototype, {
     const menu = this.$("context-menu");
     menu.textContent = "";
     this.contextMenuTarget = { type: "file-editor", key };
+    this.pythonDebugger?.addBreakpointMenuItems(menu, target?.position?.lineNumber);
     this.addContextItem(menu, "Save file", () => void this.saveActiveFile(), "save");
     this.addContextItem(menu, "Find in file", () => this.editor.getAction("actions.find")?.run(), "search");
     this.addContextItem(menu, "Replace in file", () => this.editor.getAction("editor.action.startFindReplaceAction")?.run(), "replace-all");

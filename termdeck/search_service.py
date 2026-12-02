@@ -110,6 +110,7 @@ class ProjectSearchService:
 
     def __init__(self, files: ProjectFileService) -> None:
         self._files = files
+        self._find_candidates_cache: tuple[tuple[str, str, str, bool], float, set[tuple[str, bool]]] | None = None
 
     @staticmethod
     def _split_tokens(raw: str) -> tuple[list[str], list[str]]:
@@ -343,6 +344,33 @@ class ProjectSearchService:
                          include_hidden: bool = False) -> list[dict[str, str | bool | int]]:
         base = self._files.resolve_confined(root, "")
         normalized_ignore = self._normalize_hidden_ignore(ignore, include_hidden)
+        # The results need the repository's git status, a second or two of its own when nothing has
+        # read it lately: fetched beside the file list instead of after the ranking.
+        git_status_ready = asyncio.create_task(asyncio.to_thread(self._files.git_statuses_for_files, os.fspath(base), set()))
+        candidates = await self._find_candidates(base, normalized_ignore, glob, include_hidden)
+        await asyncio.gather(git_status_ready, return_exceptions=True)
+        if candidates is None:
+            return self._python_find_files(base, query, normalized_ignore, glob, case_sensitive)
+        # Ranking a whole repository's names is quick when the query matches literally and slow when
+        # it has to measure typo distances, so it runs off the event loop either way, as does the git
+        # status behind the results: terminals share this process, and their output should not wait
+        # behind a keystroke in the search box.
+        ranked = await asyncio.to_thread(self._ranked_candidates, candidates, query, case_sensitive)
+        results = [self._file_find_result(base, rel, is_dir) for _, _, _, _, rel, is_dir in ranked[:TermdeckConfig.FIND_MAX_RESULTS]]
+        return await asyncio.to_thread(self._attach_git_statuses, base, results)
+
+    async def _find_candidates(self, base: os.PathLike[str], normalized_ignore: str, glob: str,
+                               include_hidden: bool) -> set[tuple[str, bool]] | None:
+        """Every file and folder name a filename search ranks, or None when only the Python walk can list them.
+
+        Each keystroke is a search, and listing a large repository costs about a second -- 430,000
+        files took 0.3 s in rg and 0.7 s more to gather their folders -- so the list is kept for a
+        few seconds and the next letters typed are ranked against it instead of listing it again.
+        """
+        key = (os.fspath(base), normalized_ignore, glob, include_hidden)
+        cached = self._find_candidates_cache
+        if cached is not None and cached[0] == key and time.monotonic() - cached[1] < TermdeckConfig.FIND_CANDIDATES_TTL_SECONDS:
+            return cached[2]
         try:
             argv = [TermdeckConfig.RG_BIN, "--files"]
             if include_hidden:
@@ -357,32 +385,40 @@ class ProjectSearchService:
                 stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=TermdeckConfig.SEARCH_TIMEOUT_SECONDS)
             except asyncio.TimeoutError:
                 proc.kill()
-                return []
-            lines = stdout.decode(errors="replace").splitlines()
+                return set()
             if proc.returncode not in (None, 0):
-                return self._python_find_files(base, query, normalized_ignore, glob, case_sensitive)
-            stdout_lines = lines
+                return None
         except asyncio.TimeoutError:
-            return []
+            return set()
         except FileNotFoundError:
-            return self._python_find_files(base, query, normalized_ignore, glob, case_sensitive)
+            return None
+        candidates = await asyncio.to_thread(self._candidates_from_rg_files, stdout)
+        stamp = time.monotonic()
+        self._find_candidates_cache = (key, stamp, candidates)
+        # Dropped once stale rather than held until the next search: a large repository's list is tens
+        # of megabytes in a process that runs for weeks.
+        asyncio.get_running_loop().call_later(TermdeckConfig.FIND_CANDIDATES_TTL_SECONDS,
+                                              self._expire_find_candidates, stamp)
+        return candidates
+
+    def _expire_find_candidates(self, stamp: float) -> None:
+        if self._find_candidates_cache is not None and self._find_candidates_cache[1] == stamp:
+            self._find_candidates_cache = None
+
+    @staticmethod
+    def _candidates_from_rg_files(stdout: bytes) -> set[tuple[str, bool]]:
         # `rg --files` intentionally returns files only. Add the parent
         # directories of those files as candidates so a folder name is a real
         # filename-search result too while avoiding a second full filesystem walk.
         candidates: set[tuple[str, bool]] = set()
-        for rel in stdout_lines:
+        for rel in stdout.decode(errors="replace").splitlines():
             rel = rel.strip()
             if not rel:
                 continue
             candidates.add((rel, False))
             parts = rel.split("/")
             candidates.update(("/".join(parts[:index]), True) for index in range(1, len(parts)))
-        # Ranking a whole repository's names is quick when the query matches literally and slow when
-        # it has to measure typo distances, so it runs off the event loop either way: terminals share
-        # this process, and their output should not wait behind a keystroke in the search box.
-        ranked = await asyncio.to_thread(self._ranked_candidates, candidates, query, case_sensitive)
-        results = [self._file_find_result(base, rel, is_dir) for _, _, _, _, rel, is_dir in ranked[:TermdeckConfig.FIND_MAX_RESULTS]]
-        return self._attach_git_statuses(base, results)
+        return candidates
 
     def _python_find_files(self, base: os.PathLike[str], query: str, ignore: str, glob: str, case_sensitive: bool) -> list[dict[str, str | bool | int]]:
         ignore_exact, ignore_wildcard = self._split_tokens(ignore)
@@ -434,8 +470,14 @@ class ProjectSearchService:
         # on screen the near-misses are noise, and measuring the distance to every other name in the
         # repository is the expensive part of the search.
         if len(ranked) < self.FUZZY_FALLBACK_BELOW_RESULTS:
+            # Measured once per distinct name: 447,000 paths in one repository held 23,000 names, and
+            # measuring each path took 3.7 s for a query that matched nothing.
+            distances: dict[str, int | None] = {}
             for rel, is_dir in unmatched:
-                distance = matcher.fuzzy_distance(rel.rsplit("/", 1)[-1])
+                basename = rel.rsplit("/", 1)[-1]
+                if basename not in distances:
+                    distances[basename] = matcher.fuzzy_distance(basename)
+                distance = distances[basename]
                 if distance is None:
                     continue
                 ranked.append((FilenameMatcher.FUZZY_RANK, distance, len(rel), int(is_dir), rel, is_dir))

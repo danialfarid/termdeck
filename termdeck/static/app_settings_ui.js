@@ -182,12 +182,20 @@ Object.assign(TermdeckApp.prototype, {
           renderLineHighlight: "all", folding: true, wordWrap: this.settings.editor_no_wrap ? "off" : "on", fixedOverflowWidgets: true,
           scrollbar: { ...EDITOR_SCROLLBAR_OPTIONS }, overviewRulerBorder: false,
         });
+        this.pythonDebugger = new PythonDebugUI(this);
         this.lspClient = new TermdeckLspClient(this);
         this.lspClient.registerProviders();
         monaco.editor.onDidChangeMarkers(() => this.scheduleProblemsRefresh());
         this.editor.onMouseMove((event) => this.updateFileBlameGutterHover(event));
         this.editor.onDidScrollChange(() => this.scheduleActiveFileViewStatePersist());
         this.editor.onDidChangeCursorPosition(() => this.scheduleActiveFileViewStatePersist());
+        const findState = this.editor.getContribution("editor.contrib.findController")?.getState();
+        findState?.onFindReplaceStateChange(event => {
+          if (!this.fileFindOwner || this.fileFindOwner !== this.openFiles.get(this.activeFileKey)) return;
+          if (event.isRevealed) this.saveActiveFileViewState();
+          else if (event.searchString && findState.isRevealed) this.scheduleActiveFileViewStatePersist();
+        });
+        window.addEventListener("pagehide", () => this.saveActiveFileViewState());
         // No editor.onContextMenu subscriber: with contextmenu off Monaco no longer stops the
         // event's propagation, so the document contextmenu listener is the single opener of ours.
         // (A subscriber here would open the same menu a second time on every right-click.)
@@ -2128,9 +2136,10 @@ Object.assign(TermdeckApp.prototype, {
   captureFileFindState(entry) {
     if (!entry || !this.editor) return;
     try {
-      const widget = this.$("monaco-host")?.querySelector(".find-widget");
-      entry.findOpen = !!widget && getComputedStyle(widget).display !== "none";
-      entry.findQuery = String(this.editor.getContribution("editor.contrib.findController")?.getState()?.searchString || "");
+      const findState = this.editor.getContribution("editor.contrib.findController")?.getState();
+      if (!findState) return;
+      entry.findOpen = findState.isRevealed;
+      entry.findQuery = findState.searchString;
     } catch (_error) {
       // Find-controller internals; a miss here must never break tab switches.
     }
@@ -2141,22 +2150,20 @@ Object.assign(TermdeckApp.prototype, {
     if (!entry || !this.editor) return;
     if (entry.findQuery === undefined && entry.findOpen === undefined) {
       const persisted = key ? this.readPersistedFileViewState(key) : null;
-      if (!persisted) return;
-      entry.findQuery = persisted.findQuery || "";
-      entry.findOpen = !!persisted.findOpen;
+      entry.findQuery = persisted?.findQuery || "";
+      entry.findOpen = !!persisted?.findOpen;
     }
     try {
       const findController = this.editor.getContribution("editor.contrib.findController");
       if (!findController?.getState) return;
       if (entry.findOpen) {
-        const widget = this.$("monaco-host")?.querySelector(".find-widget");
         // Opening seeds the query from the selection, so the saved query goes in after.
-        if (!widget || getComputedStyle(widget).display === "none") {
+        if (!findController.getState().isRevealed) {
           await this.editor.getAction("actions.find")?.run();
           // A tab switch during the open must not paint this tab's query onto the next one.
           if (this.activeFileKey !== key || this.editor.getModel() !== entry.model) return;
         }
-      }
+      } else if (findController.getState().isRevealed) findController.closeFindWidget();
       if (entry.findQuery !== undefined) findController.getState().change({ searchString: entry.findQuery }, false);
     } catch (_error) {
       // Find-controller internals; a miss here must never break tab switches.
@@ -2318,19 +2325,12 @@ Object.assign(TermdeckApp.prototype, {
       window.open(row.dataset.loginUrl, "_blank", "noopener");
       return;
     }
-    const loginWindow = window.open("about:blank", "termdeck-remote-login");
     try {
-      const response = await fetch("/api/remote/pair", { method: "POST" });
-      const payload = await response.json();
-      if (!response.ok) throw new Error(payload.detail || `remote pairing failed (${response.status})`);
-      if (payload.login_url && loginWindow) loginWindow.location.replace(payload.login_url);
-      else if (payload.login_url) window.open(payload.login_url, "_blank", "noopener");
-      await this.refreshRemoteAccessRow(row);
+      await this.startRemotePairing();
     } catch (error) {
-      if (loginWindow) loginWindow.close();
       void uiAlert(error instanceof Error ? error.message : String(error));
-      await this.refreshRemoteAccessRow(row);
     }
+    await this.refreshRemoteAccessRow(row);
   },
 
 
@@ -2532,6 +2532,7 @@ Object.assign(TermdeckApp.prototype, {
     }
     if (this.activeFileKey !== key) return;
     this.hideFileUnavailable();
+    this.fileFindOwner = null;
     this.editor.setModel(entry.model);
     this.syncFileEditorReadOnly(entry);
     void this.lspClient?.activate(entry, entry.model);
@@ -2548,6 +2549,8 @@ Object.assign(TermdeckApp.prototype, {
       if (entry.viewState) this.editor.restoreViewState(entry.viewState);
     }
     await this.restoreFileFindState(entry, key);
+    if (this.activeFileKey !== key || this.editor.getModel() !== entry.model) return;
+    this.fileFindOwner = entry;
     this.editor.focus();
     void this.loadActiveFileGitHunks();
     this.renderList();
